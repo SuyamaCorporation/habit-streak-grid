@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>習慣ストリーク格子</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #0d1117; color: #c9d1d9; }
+  .cell { width: 12px; height: 12px; border-radius: 2px; flex-shrink: 0; }
+  .level-0 { background: #161b22; }
+  .level-1 { background: #0e4429; }
+  .level-2 { background: #006d32; }
+  .level-3 { background: #26a641; }
+  .level-4 { background: #39d353; }
+  .grid-container { display: grid; grid-template-rows: repeat(7, 12px); grid-auto-flow: column; gap: 2px; }
+  .habit-card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; }
+  input[type="text"] { background: #21262d; border: 1px solid #30363d; color: #c9d1d9; }
+  input[type="text"]::placeholder { color: #6e7681; }
+  input[type="text"]:focus { outline: none; border-color: #58a6ff; }
+  .btn-primary { background: #238636; color: #fff; }
+  .btn-primary:hover { background: #2ea043; }
+  .btn-danger { background: #21262d; color: #f85149; border: 1px solid #30363d; }
+  .btn-danger:hover { background: #2d1116; border-color: #f85149; }
+  .month-label { font-size: 10px; color: #6e7681; }
+  .day-label { font-size: 10px; color: #6e7681; width: 20px; }
+  .tooltip { position: absolute; background: #1c2128; border: 1px solid #30363d; border-radius: 4px; padding: 4px 8px; font-size: 11px; pointer-events: none; z-index: 100; white-space: nowrap; }
+  .streak-badge { background: #21262d; border: 1px solid #30363d; border-radius: 6px; }
+  ::-webkit-scrollbar { height: 6px; }
+  ::-webkit-scrollbar-track { background: #161b22; }
+  ::-webkit-scrollbar-thumb { background: #30363d; border-radius: 3px; }
+</style>
+</head>
+<body class="min-h-screen p-4">
+
+<div id="tooltip" class="tooltip hidden"></div>
+
+<div class="max-w-5xl mx-auto">
+  <!-- Header -->
+  <div class="flex items-center justify-between mb-6">
+    <div>
+      <h1 class="text-2xl font-bold text-white">習慣ストリーク格子</h1>
+      <p class="text-sm text-gray-500 mt-1">毎日の習慣を可視化・継続を記録</p>
+    </div>
+    <div class="text-right text-sm text-gray-500" id="today-display"></div>
+  </div>
+
+  <!-- Add Habit -->
+  <div class="habit-card p-4 mb-6">
+    <div class="flex gap-2">
+      <input type="text" id="new-habit-input" placeholder="新しい習慣を追加（例: 読書、散歩、水を飲む）"
+        class="flex-1 rounded-md px-3 py-2 text-sm"
+        maxlength="30">
+      <button onclick="addHabit()" class="btn-primary px-4 py-2 rounded-md text-sm font-medium transition-colors">
+        + 追加
+      </button>
+    </div>
+  </div>
+
+  <!-- Habits List -->
+  <div id="habits-container" class="space-y-6"></div>
+
+  <!-- Empty State -->
+  <div id="empty-state" class="hidden text-center py-16 text-gray-600">
+    <div class="text-5xl mb-4">📋</div>
+    <p class="text-lg">習慣がまだありません</p>
+    <p class="text-sm mt-2">上のフォームから習慣を追加してください</p>
+  </div>
+
+  <!-- Legend -->
+  <div class="flex items-center gap-2 mt-6 justify-end">
+    <span class="text-xs text-gray-500">少ない</span>
+    <div class="cell level-0"></div>
+    <div class="cell level-1"></div>
+    <div class="cell level-2"></div>
+    <div class="cell level-3"></div>
+    <div class="cell level-4"></div>
+    <span class="text-xs text-gray-500">多い</span>
+  </div>
+</div>
+
+<script>
+const STORAGE_PREFIX = 'habit-streak:';
+const HABITS_KEY = STORAGE_PREFIX + 'habits';
+
+function getToday() {
+  const d = new Date();
+  return formatDate(d);
+}
+
+function formatDate(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseDate(str) {
+  const [y, m, d] = str.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function addDays(d, n) {
+  const r = new Date(d);
+  r.setDate(r.getDate() + n);
+  return r;
+}
+
+function loadHabits() {
+  const raw = localStorage.getItem(HABITS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+
+function saveHabits(habits) {
+  localStorage.setItem(HABITS_KEY, JSON.stringify(habits));
+}
+
+function loadDates(habitId) {
+  const raw = localStorage.getItem(STORAGE_PREFIX + 'dates:' + habitId);
+  return raw ? new Set(JSON.parse(raw)) : new Set();
+}
+
+function saveDates(habitId, dates) {
+  localStorage.setItem(STORAGE_PREFIX + 'dates:' + habitId, JSON.stringify([...dates]));
+}
+
+function addHabit() {
+  const input = document.getElementById('new-habit-input');
+  const name = input.value.trim();
+  if (!name) return;
+  const habits = loadHabits();
+  if (habits.find(h => h.name === name)) {
+    alert('同じ名前の習慣が既に存在します');
+    return;
+  }
+  const id = 'habit_' + Date.now();
+  habits.push({ id, name, createdAt: getToday() });
+  saveHabits(habits);
+  input.value = '';
+  render();
+}
+
+function deleteHabit(id) {
+  if (!confirm('この習慣を削除しますか？記録も全て削除されます。')) return;
+  const habits = loadHabits().filter(h => h.id !== id);
+  saveHabits(habits);
+  localStorage.removeItem(STORAGE_PREFIX + 'dates:' + id);
+  render();
+}
+
+function toggleToday(habitId) {
+  const today = getToday();
+  const dates = loadDates(habitId);
+  if (dates.has(today)) {
+    dates.delete(today);
+  } else {
+    dates.add(today);
+  }
+  saveDates(habitId, dates);
+  render();
+}
+
+function calcStreaks(dates) {
+  const sorted = [...dates].sort();
+  if (sorted.length === 0) return { current: 0, longest: 0 };
+
+  let longest = 1, cur = 1;
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = parseDate(sorted[i - 1]);
+    const curr = parseDate(sorted[i]);
+    const diff = (curr - prev) / 86400000;
+    if (diff === 1) {
+      cur++;
+      longest = Math.max(longest, cur);
+    } else {
+      cur = 1;
+    }
+  }
+
+  // current streak: count back from today
+  const today = getToday();
+  let current = 0;
+  let check = parseDate(today);
+  while (dates.has(formatDate(check))) {
+    current++;
+    check = addDays(check, -1);
+  }
+
+  return { current, longest };
+}
+
+function calcAchievement(dates, days) {
+  const today = parseDate(getToday());
+  let count = 0;
+  for (let i = 0; i < days; i++) {
+    const d = formatDate(addDays(today, -i));
+    if (dates.has(d)) count++;
+  }
+  return Math.round((count / days) * 100);
+}
+
+function calcAllAchievement(dates, createdAt) {
+  const start = parseDate(createdAt);
+  const today = parseDate(getToday());
+  const totalDays = Math.max(1, Math.round((today - start) / 86400000) + 1);
+  const count = [...dates].filter(d => d >= createdAt).length;
+  return Math.round((count / totalDays) * 100);
+}
+
+function getLevel(count) {
+  if (count === 0) return 0;
+  return 1; // single check per day = binary
+}
+
+function buildGridData() {
+  // Build 53 weeks x 7 days ending today
+  const today = parseDate(getToday());
+  const endDate = today;
+  // Start from Sunday of 52 weeks ago
+  const startOffset = endDate.getDay(); // day of week of endDate (0=Sun)
+  // We want grid to end on the last day of the current week
+  const gridEnd = addDays(endDate, 6 - endDate.getDay()); // end of this week (Saturday)
+  const gridStart = addDays(gridEnd, -(53 * 7 - 1));
+
+  const cells = [];
+  for (let i = 0; i < 53 * 7; i++) {
+    const d = addDays(gridStart, i);
+    cells.push(formatDate(d));
+  }
+  return { cells, gridStart, gridEnd };
+}
+
+function getMonthLabels(cells) {
+  // Return array of {col, label} for month start columns
+  const labels = [];
+  let lastMonth = -1;
+  for (let i = 0; i < cells.length; i++) {
+    const col = Math.floor(i / 7);
+    const row = i % 7;
+    if (row === 0) {
+      const d = parseDate(cells[i]);
+      const m = d.getMonth();
+      if (m !== lastMonth) {
+        labels.push({ col, label: (m + 1) + '月' });
+        lastMonth = m;
+      }
+    }
+  }
+  return labels;
+}
+
+const DAYS_JA = ['日', '月', '火', '水', '木', '金', '土'];
+
+function renderHabit(habit) {
+  const dates = loadDates(habit.id);
+  const today = getToday();
+  const isDoneToday = dates.has(today);
+  const { current, longest } = calcStreaks(dates);
+  const ach30 = calcAchievement(dates, 30);
+  const achAll = calcAllAchievement(dates, habit.createdAt);
+  const { cells, gridStart } = buildGridData();
+  const monthLabels = getMonthLabels(cells);
+
+  // Build SVG-like div grid
+  const COLS = 53;
+  const ROWS = 7;
+
+  let gridHTML = '<div class="grid-container">';
+  for (let i = 0; i < COLS * ROWS; i++) {
+    const dateStr = cells[i];
+    const future = dateStr > today;
+    const level = future ? 0 : (dates.has(dateStr) ? 4 : 0);
+    const d = parseDate(dateStr);
+    const label = `${dateStr} (${DAYS_JA[d.getDay()]})`;
+    gridHTML += `<div class="cell level-${level}${future ? ' opacity-30' : ''}"
+      data-date="${dateStr}" data-label="${label} ${dates.has(dateStr) ? '達成' : '未達成'}"
+      onmouseenter="showTooltip(event,this)" onmouseleave="hideTooltip()"></div>`;
+  }
+  gridHTML += '</div>';
+
+  // Month labels row
+  let monthHTML = '<div class="flex relative" style="margin-left:22px;height:16px;min-width:0">';
+  monthHTML += '<div style="display:grid;grid-template-columns:repeat(53,14px);gap:0;">';
+  for (let col = 0; col < COLS; col++) {
+    const found = monthLabels.find(m => m.col === col);
+    monthHTML += `<div class="month-label" style="grid-column:${col+1}">${found ? found.label : ''}</div>`;
+  }
+  monthHTML += '</div></div>';
+
+  return `
+  <div class="habit-card p-5" id="card-${habit.id}">
+    <div class="flex items-start justify-between mb-4 gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <label class="flex items-center gap-2 cursor-pointer shrink-0">
+          <input type="checkbox" ${isDoneToday ? 'checked' : ''}
+            onchange="toggleToday('${habit.id}')"
+            class="w-4 h-4 accent-green-500 cursor-pointer">
+          <span class="text-white font-semibold text-base truncate">${escHtml(habit.name)}</span>
+        </label>
+        ${isDoneToday ? '<span class="text-xs bg-green-900 text-green-300 px-2 py-0.5 rounded-full shrink-0">今日達成 ✓</span>' : ''}
+      </div>
+      <button onclick="deleteHabit('${habit.id}')" class="btn-danger px-3 py-1 rounded text-xs shrink-0">削除</button>
+    </div>
+
+    <!-- Stats -->
+    <div class="flex flex-wrap gap-2 mb-4">
+      <div class="streak-badge px-3 py-2 text-center min-w-[80px]">
+        <div class="text-xl font-bold text-green-400">${current}</div>
+        <div class="text-xs text-gray-500">現在のストリーク</div>
+      </div>
+      <div class="streak-badge px-3 py-2 text-center min-w-[80px]">
+        <div class="text-xl font-bold text-yellow-400">${longest}</div>
+        <div class="text-xs text-gray-500">最長ストリーク</div>
+      </div>
+      <div class="streak-badge px-3 py-2 text-center min-w-[80px]">
+        <div class="text-xl font-bold text-blue-400">${ach30}%</div>
+        <div class="text-xs text-gray-500">過去30日達成率</div>
+      </div>
+      <div class="streak-badge px-3 py-2 text-center min-w-[80px]">
+        <div class="text-xl font-bold text-purple-400">${achAll}%</div>
+        <div class="text-xs text-gray-500">全期間達成率</div>
+      </div>
+      <div class="streak-badge px-3 py-2 text-center min-w-[80px]">
+        <div class="text-xl font-bold text-gray-300">${dates.size}</div>
+        <div class="text-xs text-gray-500">総達成日数</div>
+      </div>
+    </div>
+
+    <!-- Heatmap -->
+    <div class="overflow-x-auto">
+      <div style="min-width: max-content;">
+        ${monthHTML}
+        <div class="flex gap-1">
+          <div class="flex flex-col gap-0.5 mr-1" style="padding-top:0">
+            ${DAYS_JA.map((d,i) => `<div class="day-label text-right" style="height:14px;line-height:14px">${i%2===1?d:''}</div>`).join('')}
+          </div>
+          ${gridHTML}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function showTooltip(e, el) {
+  const tt = document.getElementById('tooltip');
+  tt.textContent = el.dataset.label;
+  tt.classList.remove('hidden');
+  const rect = el.getBoundingClientRect();
+  tt.style.left = (rect.left + window.scrollX) + 'px';
+  tt.style.top = (rect.top + window.scrollY - 30) + 'px';
+}
+
+function hideTooltip() {
+  document.getElementById('tooltip').classList.add('hidden');
+}
+
+function render() {
+  const habits = loadHabits();
+  const container = document.getElementById('habits-container');
+  const empty = document.getElementById('empty-state');
+
+  if (habits.length === 0) {
+    container.innerHTML = '';
+    empty.classList.remove('hidden');
+  } else {
+    empty.classList.add('hidden');
+    container.innerHTML = habits.map(h => renderHabit(h)).join('');
+  }
+}
+
+// Today display
+const todayStr = getToday();
+const todayD = parseDate(todayStr);
+document.getElementById('today-display').innerHTML =
+  `<span class="text-white font-medium">${todayStr}</span><br><span>${DAYS_JA[todayD.getDay()]}曜日</span>`;
+
+// Enter key
+document.getElementById('new-habit-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') addHabit();
+});
+
+render();
+</script>
+</body>
+</html>
